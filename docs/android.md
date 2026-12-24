@@ -236,6 +236,23 @@ Android app uses: the desktop builds don't include it unless we decide so.
 | A bypass is left on | No bypass for remote agents |
 | A remote agent widens its own access | `settings` isn't offered to remote agents |
 
+## Other apps' intents
+
+An experiment, to find out what an agent can do with the apps that know nothing of MCP.
+
+**Programs → Apps on this phone and their intents** lists the installed apps and, for each, the
+intent filters in its manifest: Android has no list of them, but every app can open another's
+manifest. **Programs → Add a server → This phone** gives the same to the agents, as a program like
+the others, with its questions: `apps`, `intents`, `who_answers` and `start`.
+
+- **An intent shows, it doesn't tell.** `start` opens another app's page; what is on it, only the
+  user sees. With `wait` the agent gets what the app gives back, which few actions do (`PICK`).
+- **Android doesn't let an app open another from the background**: when Clak isn't on screen, `start`
+  leaves a notification to tap. If the user allows Clak to appear on top of other apps, it opens
+  at once.
+- Clak starts only pages open to every app, and never its own. It starts no service and sends no broadcast.
+- It needs `QUERY_ALL_PACKAGES`, which Google Play allows to few apps.
+
 ## Where we are
 
 On a phone, with the first prototype: the hub starts, the test app connects after the user's

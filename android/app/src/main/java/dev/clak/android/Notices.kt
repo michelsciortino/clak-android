@@ -148,6 +148,22 @@ class Notices(private val context: Context) {
         return !careful && lines * scale <= LINES
     }
 
+    /** An agent's intent, which Android lets Clak start only from the user's tap. */
+    fun start(id: String, app: String, what: String, open: PendingIntent) = manager.notify(
+        id,
+        START,
+        notice(QUESTIONS)
+            .setContentTitle(context.getString(R.string.phone_open, app))
+            .setContentText(what)
+            .setStyle(Notification.BigTextStyle().bigText(what))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .build(),
+    )
+
+    fun withdrawStart(id: String) = manager.cancel(id, START)
+
     fun withdraw(id: String) = manager.cancel(id, QUESTION)
 
     companion object {
@@ -155,6 +171,7 @@ class Notices(private val context: Context) {
         const val QUESTION = 2
         private const val STOPPED = 3
         private const val UPDATE = 4
+        private const val START = 5
 
         /** What an expanded notification with actions shows, on a narrow phone. */
         private const val COLUMNS = 40

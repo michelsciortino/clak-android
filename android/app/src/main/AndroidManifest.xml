@@ -17,6 +17,14 @@
         tools:ignore="RequestInstallPackagesPolicy" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
+    <!-- An experiment: the apps on this phone and their intents (OtherApps, PhoneServer). To see
+         them; to open one while Clak isn't on screen, if the user wants; to set an alarm. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="PackageVisibilityPolicy,QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+
     <!-- Nothing may be drawn over a question. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
@@ -48,6 +56,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Without a window of its own: it opens another app's page, and takes what it gives back. -->
+        <activity
+            android:name=".StartActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
             android:name=".HubService"

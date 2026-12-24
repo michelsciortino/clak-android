@@ -47,6 +47,11 @@ sealed interface Place {
     data object Add : Place
 
     data class Server(val id: String) : Place
+
+    /** The apps installed on the phone, and one of them with its intents. */
+    data object OtherApps : Place
+
+    data class OtherApp(val packageName: String) : Place
 }
 
 /**

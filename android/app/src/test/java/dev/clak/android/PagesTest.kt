@@ -13,6 +13,7 @@ import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
@@ -46,7 +47,10 @@ import org.robolectric.shadow.api.Shadow
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.function.Consumer
 
 /** A hub that only remembers what it is told, and answers with [reply]. */
@@ -264,6 +268,150 @@ class PagesTest {
         assertTrue(sees("It doesn't answer."))
         assertEquals("https://example.com/mcp", fields()[1].text.toString())
         picture("error")
+    }
+
+    /** An app with an icon and a page for `VIEW` of `geo:` and one for `PICK`. */
+    private fun anotherApp() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.packageManager).run {
+            installPackage(
+                PackageInfo().apply {
+                    packageName = "com.example.maps"
+                    applicationInfo = ApplicationInfo().apply {
+                        packageName = "com.example.maps"
+                        name = "Maps"
+                        nonLocalizedLabel = "Maps"
+                    }
+                },
+            )
+            val page = ComponentName("com.example.maps", "com.example.maps.Page")
+            addActivityIfNotPresent(page).exported = true
+            addIntentFilterForActivity(page, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+            for (action in listOf(Intent.ACTION_VIEW, Intent.ACTION_PICK)) {
+                addIntentFilterForActivity(
+                    page,
+                    IntentFilter(action).apply {
+                        addCategory(Intent.CATEGORY_DEFAULT)
+                        addDataScheme("geo")
+                    },
+                )
+            }
+        }
+    }
+
+    /** What an agent is told by a command of the phone. */
+    private fun phone(command: String, arguments: String = "{}"): JSONObject {
+        val answer = CompletableFuture.supplyAsync { call(command, arguments) }
+        until { answer.isDone }
+        return answer.get()
+    }
+
+    /** Not on the main thread: it waits. */
+    private fun call(command: String, arguments: String): JSONObject {
+        val request = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$command","arguments":${JSONObject(arguments)}}}"""
+        val input = PipedInputStream()
+        val output = PipedOutputStream(input)
+        val answers = PipedInputStream()
+        val server = PhoneServer(activity).server
+        val replies = PipedOutputStream(answers)
+        Thread { server.serve(input, replies) }.start()
+        output.write("$request\n".toByteArray())
+        output.flush()
+        val answer = answers.bufferedReader().readLine()
+        output.close()
+        return JSONObject(answer).getJSONObject("result")
+    }
+
+    private fun JSONObject.said() = getJSONArray("content").getJSONObject(0).getString("text")
+
+    @Test
+    fun theOtherAppsAndTheirIntents() {
+        anotherApp()
+        HubState.running(1)
+        activity.go(Place.Tab.PROGRAMS)
+        tap("Apps on this phone and their intents")
+        until { sees("Maps") }
+        picture("apps")
+        fields().single().setText("nothing like it")
+        assertTrue(sees("No app like that."))
+        fields().single().setText("MAPS")
+        tap("Maps")
+        assertTrue("its simulated files have no manifest", sees("It has no intents open to other apps."))
+
+        // The one manifest there is here is Clak's own.
+        val own = OtherApps(activity).filters(activity.packageName)
+        val window = own.single { it.component == "dev.clak.android.MainActivity" }
+        assertEquals(listOf(Intent.ACTION_MAIN), window.actions)
+        assertTrue(window.exported && "category: LAUNCHER" in window.lines())
+        assertFalse(own.single { it.component == "dev.clak.android.UpdateReceiver" }.exported)
+        assertTrue("without a filter there is nothing to list", own.none { it.component.endsWith("HubService") })
+
+        assertEquals("Maps (com.example.maps)", phone("apps", """{"search":"map"}""").said())
+        assertTrue("com.example.maps.Page" in phone("who_answers", """{"action":"android.intent.action.VIEW","data":"geo:0,0?q=Torino"}""").said())
+        assertEquals("No app answers it.", phone("who_answers", """{"action":"android.intent.action.VIEW","data":"tel:1"}""").said())
+        assertTrue(phone("intents", """{"package":"com.example.none"}""").getBoolean("isError"))
+    }
+
+    @Test
+    fun theUserAddsThePhone() {
+        HubState.running(1)
+        val signed = Shadow.newInstanceOf(SigningInfo::class.java)
+        shadowOf(signed).setSignatures(arrayOf(Signature("aa")))
+        shadowOf(activity.packageManager).getInternalMutablePackageInfo(activity.packageName).signingInfo = signed
+        activity.go(Place.Tab.PROGRAMS)
+        tap("Add a server")
+        picture("add")
+        hub.reply = """{"ok":true}"""
+        tap("This phone")
+        assertNull("Clak doesn't ask itself", shadowOf(activity).nextStartedActivityForResult)
+        assertTrue(JSONObject(hub.told.last()).getString("address").startsWith("app:${activity.packageName}/phone#"))
+    }
+
+    @Test
+    fun anAgentStartsAnIntent() {
+        anotherApp()
+        val app = shadowOf(RuntimeEnvironment.getApplication())
+        val notices = shadowOf(activity.getSystemService(NotificationManager::class.java))
+        val view = """{"action":"android.intent.action.VIEW","data":"geo:0,0?q=Torino"}"""
+
+        val own = phone("start", """{"action":"android.intent.action.MAIN","package":"${activity.packageName}","activity":"dev.clak.android.MainActivity"}""")
+        assertTrue(own.said(), own.getBoolean("isError") && "its own pages" in own.said())
+        assertTrue(phone("start", """{"action":"android.intent.action.VIEW","data":"tel:1"}""").getBoolean("isError"))
+        assertNull(app.nextStartedActivity)
+
+        // On screen it opens at once; the page that opens it has no window of its own.
+        fun answering(command: String, then: () -> Unit): String {
+            val said = CompletableFuture.supplyAsync { call("start", command).said() }
+            then()
+            until { said.isDone }
+            return said.get()
+        }
+        fun opened(intent: Intent) = Robolectric.buildActivity(StartActivity::class.java, intent).create()
+        assertTrue(
+            answering(view) {
+                var page: Intent? = null
+                until { app.nextStartedActivity.also { page = it } != null }
+                val target = shadowOf(opened(page!!).get()).nextStartedActivity
+                assertEquals("geo:0,0?q=Torino", target.dataString)
+            }.startsWith("Opened."),
+        )
+
+        // Elsewhere Android wants a tap; and what the app gives back reaches the agent.
+        window.pause().stop()
+        val pick = """{"action":"android.intent.action.PICK","data":"geo:0,0","wait":true}"""
+        val said = answering(pick) {
+            until { notices.size() == 1 }
+            assertNull(app.nextStartedActivity)
+            val notice = notices.allNotifications.single()
+            assertEquals("Tap to open: Maps", notice.extras.getString(Notification.EXTRA_TITLE))
+            val page = opened(shadowOf(notice.contentIntent).savedIntent).get()
+            val target = shadowOf(page).nextStartedActivityForResult.intent
+            shadowOf(page).receiveResult(target, Activity.RESULT_OK, Intent().setData(Uri.parse("geo:45,7")).putExtra("name", "Porta Susa"))
+        }
+        assertTrue(said, "OK" in said && "data: geo:45,7" in said && "name: Porta Susa" in said)
+
+        // Used once: what is left of the notification opens nothing.
+        assertTrue(opened(Intent().putExtra("id", "gone")).get().isFinishing)
     }
 
     @Test

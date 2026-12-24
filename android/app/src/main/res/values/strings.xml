@@ -183,4 +183,20 @@
         <item quantity="one">%d call</item>
         <item quantity="other">%d calls</item>
     </plurals>
+
+    <string name="phone">This phone</string>
+    <string name="phone_detail">Clak\'s own commands: the installed apps and their intents. An experiment.</string>
+    <string name="phone_open">Tap to open: %1$s</string>
+    <string name="phone_choose">the app you choose</string>
+    <string name="others">Apps on this phone and their intents</string>
+    <string name="others_detail">Everything the installed apps say they can do for the others</string>
+    <string name="others_loading">Reading the apps…</string>
+    <string name="others_search">Search</string>
+    <string name="others_all">Also those without an icon</string>
+    <string name="others_none">No app like that.</string>
+    <string name="others_alone">Let agents open apps without a tap</string>
+    <string name="others_alone_on">Allowed: a command that opens an app opens it at once.</string>
+    <string name="others_alone_off">Now, when Clak isn\'t on screen, you get a notification to tap. To skip it, allow Clak to appear on top.</string>
+    <string name="others_closed">It keeps these to itself: %1$d</string>
+    <string name="others_no_intents">It has no intents open to other apps.</string>
 </resources>

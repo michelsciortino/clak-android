@@ -11,6 +11,8 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import mcp.android.Contract
 
 /**
@@ -21,8 +23,16 @@ class AppServers(context: Context) {
     private val context = context.applicationContext
     private val doors = HashMap<String, Door>()
 
+    /** The connections to [PhoneServer], which is here and not in another app. */
+    private val inside = HashMap<String, ParcelFileDescriptor>()
+
     /** [address] is what the hub keeps: the app, its service, and who signed it. */
     class Found(val label: String, val packageName: String, val address: String)
+
+    /** Clak's own commands about this phone. */
+    fun phone(): Found? = Contract.certificate(context, context.packageName)?.let {
+        Found(context.getString(R.string.phone), context.packageName, "app:${context.packageName}/$PHONE#$it")
+    }
 
     fun found(): List<Found> = context.packageManager.queryIntentServices(Intent(Contract.SERVER), 0).mapNotNull { info ->
         val service = info.serviceInfo ?: return@mapNotNull null
@@ -43,6 +53,7 @@ class AppServers(context: Context) {
             now == null -> refuse(id, "the app isn't installed any more")
             // Another app, with the name of the one the user chose.
             now != certificate -> refuse(id, "the app is signed by someone else: remove it, and add it again if you trust it")
+            name == context.packageName -> openPhone(id)
             else -> {
                 val door = Door(id)
                 doors[id] = door
@@ -53,12 +64,31 @@ class AppServers(context: Context) {
         }
     }
 
+    private fun openPhone(id: String) {
+        val (mine, theirs) = ParcelFileDescriptor.createSocketPair()
+        inside[id] = theirs
+        Thread({
+            runCatching {
+                PhoneServer(context).server.serve(
+                    ParcelFileDescriptor.AutoCloseInputStream(theirs.dup()),
+                    ParcelFileDescriptor.AutoCloseOutputStream(theirs.dup()),
+                )
+            }
+        }, "phone").start()
+        runCatching { Clak.hub.opened(id, mine.detachFd()) }
+    }
+
     /** The hub is done with it: the app goes back to being like the others. */
     fun close(id: String) {
         doors.remove(id)?.let { runCatching { context.unbindService(it) } }
+        inside.remove(id)?.let {
+            // It also wakes the thread that reads.
+            runCatching { Os.shutdown(it.fileDescriptor, OsConstants.SHUT_RDWR) }
+            it.close()
+        }
     }
 
-    fun closeAll() = doors.keys.toList().forEach(::close)
+    fun closeAll() = (doors.keys + inside.keys).toList().forEach(::close)
 
     private fun refuse(id: String, why: String) {
         close(id)
@@ -70,6 +100,11 @@ class AppServers(context: Context) {
         val (app, certificate) = address.removePrefix("app:").split('#', limit = 2)
         val (name, service) = app.split('/', limit = 2)
         return Triple(name, service, certificate)
+    }
+
+    private companion object {
+        /** In the place of a service's name. */
+        const val PHONE = "phone"
     }
 
     private inner class Door(private val id: String) : ServiceConnection {

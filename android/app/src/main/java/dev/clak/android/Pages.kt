@@ -20,6 +20,7 @@ class Pages(private val activity: MainActivity) {
     private val commands = CommandPages(activity, ui)
     val servers = ServerPages(activity, ui, commands)
     private val extensions = ExtensionPages(activity, ui, commands)
+    private val others = OtherAppPages(activity, ui)
     private val question = QuestionPage(activity, ui)
     private val remote = RemotePage(activity, ui)
 
@@ -30,6 +31,7 @@ class Pages(private val activity: MainActivity) {
         Tab.PROGRAMS -> {
             servers.list(into)
             extensions.list(into)
+            others.link(into)
         }
         Tab.LOG -> log(into)
         Tab.SETTINGS -> settings(into)
@@ -39,11 +41,13 @@ class Pages(private val activity: MainActivity) {
         Place.Remote -> remote.draw(into)
         Place.Add -> servers.add(into)
         is Place.Server -> servers.server(into, place.id)
+        Place.OtherApps -> others.list(into)
+        is Place.OtherApp -> others.app(into, place.packageName)
     }
 
     /** Whether drawing [place] again would lose what the user is choosing or writing. */
     fun holds(place: Place) = when (place) {
-        is Place.Question, is Place.Command, Place.Add -> true
+        is Place.Question, is Place.Command, Place.Add, Place.OtherApps, is Place.OtherApp -> true
         Place.Remote -> remote.holds()
         else -> false
     }

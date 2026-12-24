@@ -95,18 +95,19 @@ class ServerPages(private val activity: MainActivity, private val ui: Ui, privat
         error?.let { ui.card(into) { ui.text(this, it, R.color.danger) } }
         ui.section(into, string(R.string.apps_here))
         val here = HubState.list("connectors").map { it.optString("url") }.toSet()
+        val phone = apps.phone()
         val found = apps.found()
-        if (found.isEmpty()) ui.card(into) { ui.quiet(this, string(R.string.no_apps_here)) }
-        for (app in found) {
+        for (app in listOfNotNull(phone) + found) {
             val added = app.address in here
-            ui.card(into, if (added) null else ({ authorize(app) })) {
+            ui.card(into, if (added) null else ({ if (app === phone) authorized(app, true) else authorize(app) })) {
                 ui.line(this, ui.iconOf(app.packageName)) {
                     ui.text(this, app.label, bold = true)
-                    ui.quiet(this, app.packageName, mono = true)
+                    if (app === phone) ui.quiet(this, string(R.string.phone_detail)) else ui.quiet(this, app.packageName, mono = true)
                     if (added) ui.quiet(this, string(R.string.already_added))
                 }
             }
         }
+        if (found.isEmpty()) ui.card(into) { ui.quiet(this, string(R.string.no_apps_here)) }
         ui.section(into, string(R.string.by_address))
         ui.card(into) {
             ui.quiet(this, string(R.string.by_address_detail))
