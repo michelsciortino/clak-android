@@ -209,7 +209,8 @@ fn tools(place: &str) -> Value {
                 "type": "object",
                 "properties": {
                     "program": text("string", "The program's name, as given by `programs`."),
-                    "search": text("string", "Optional: only the commands that mention this."),
+                    "search": text("string", "Optional: only the commands that mention this. A command's \
+                                             name gives its whole description, which a list shortens."),
                 },
                 "required": ["program"],
             },
@@ -326,7 +327,13 @@ pub fn answer(parameters: &Object, response: &Object) -> Object {
             };
             result(&render::programs(response, Style::Mcp, which), false)
         }
-        Some("commands") => result(&render::commands(response, Style::Mcp, false), false),
+        Some("commands") => {
+            let search = str_of(&arguments, "search").filter(|q| !q.is_empty());
+            result(
+                &render::commands(response, Style::Mcp, false, search),
+                false,
+            )
+        }
         // Text and image blocks pass through as they are: MCP already knows them.
         _ => match render::blocks(response.get("content")) {
             Some(blocks) if !blocks.is_empty() => {

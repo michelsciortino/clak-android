@@ -141,7 +141,11 @@ fn rows(list: &[&Object]) -> String {
 /// A program's commands. Its instructions, if it has any, come first: for MCP always;
 /// for the command line with `clak <program> -h` (`help`), while `list` only says they
 /// exist, because they can be long.
-pub fn commands(response: &Object, style: Style, help: bool) -> String {
+///
+/// The descriptions are shortened. The whole one is in `clak <program> <command> -h`; for
+/// MCP, which has no such help, it is here when `search` finds that command: by its name, or
+/// because it is the only one.
+pub fn commands(response: &Object, style: Style, help: bool, search: Option<&str>) -> String {
     let name = str_of(response, "name").unwrap_or("");
     let tools = objects(response.get("tools"));
     let shown = match style {
@@ -180,6 +184,7 @@ pub fn commands(response: &Object, style: Style, help: bool) -> String {
     }
     let allowed = flag(response, "allowed");
     let mut changed = false;
+    let mut shortened = false;
     for tool in &tools {
         // A hub that says each command's `status` says `approved` before the first use too.
         let known = allowed || tool.get("status").is_some();
@@ -189,11 +194,17 @@ pub fn commands(response: &Object, style: Style, help: bool) -> String {
             ""
         };
         changed |= !mark.is_empty();
-        text.push_str(&format!(
-            "  {}{mark} — {}\n",
-            str_of(tool, "name").unwrap_or(""),
-            one_line(str_of(tool, "description"))
-        ));
+        let command = str_of(tool, "name").unwrap_or("");
+        let found =
+            search.is_some_and(|s| tools.len() == 1 || s.trim().eq_ignore_ascii_case(command));
+        let description = if found {
+            whole(str_of(tool, "description"))
+        } else {
+            let line = one_line(str_of(tool, "description"));
+            shortened |= line.ends_with('…');
+            line
+        };
+        text.push_str(&format!("  {command}{mark} — {description}\n"));
         let detail = match style {
             Style::Cli => usage(name, tool),
             Style::Mcp => format!(
@@ -213,6 +224,11 @@ pub fn commands(response: &Object, style: Style, help: bool) -> String {
         );
     } else if !allowed && !tools.iter().any(|t| t.get("status").is_some()) {
         text.push_str("Then each command they haven't approved asks too.\n");
+    }
+    if shortened && style == Style::Mcp {
+        text.push_str(&format!(
+            "A description that ends with … is shortened. Before using that command, read all of it: commands {{\"program\": \"{name}\", \"search\": \"<command>\"}}\n"
+        ));
     }
     text.push_str(&match style {
         Style::Cli => format!("Details of a command: clak {name} <command> -h"),
@@ -259,7 +275,7 @@ pub fn command(response: &Object, command: &str) -> Option<String> {
                 .and_then(|p| str_of(p, "description"))
                 .filter(|d| !d.is_empty())
             {
-                text.push_str(&format!(": {}", one_line(Some(description))));
+                text.push_str(&format!(": {}", flat(description)));
             }
             text.push('\n');
             if let Some(Value::Array(choices)) = property.and_then(|p| p.get("enum")) {
@@ -421,19 +437,33 @@ pub fn number(value: f64) -> String {
     }
 }
 
-fn one_line(text: Option<&str>) -> String {
+/// On one line, and whole.
+fn flat(text: &str) -> String {
     let flat = text
-        .unwrap_or("")
         .split(['\r', '\n', '\t'])
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let flat = flat.trim();
-    if utf16_len(flat) <= 160 {
-        flat.to_owned()
+    flat.trim().to_owned()
+}
+
+/// On one line, and short.
+fn one_line(text: Option<&str>) -> String {
+    let flat = flat(text.unwrap_or(""));
+    if utf16_len(&flat) <= 160 {
+        flat
     } else {
-        format!("{}…", crate::util::utf16_prefix(flat, 159))
+        format!("{}…", crate::util::utf16_prefix(&flat, 159))
     }
+}
+
+/// With its own lines, under the command's name.
+fn whole(text: Option<&str>) -> String {
+    let text = text.unwrap_or("").trim().replace("\r\n", "\n");
+    text.split('\n')
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n      ")
 }
 
 /// Pads with spaces up to `width`, counting in UTF-16 units.
@@ -546,7 +576,7 @@ mod tests {
              "intent":{"type":"string","enum":["read","write"]},"timeout":{"type":"integer","default":60}},"required":["code","intent"]}}]}"#,
         ));
         assert!(
-            commands(&response, Style::Cli, false)
+            commands(&response, Style::Cli, false, None)
                 .contains("clak revit run_python --code TEXT --intent read|write [--timeout N]")
         );
         let help = command(&response, "run_python").unwrap();
@@ -563,17 +593,17 @@ mod tests {
         let mut response = object(content(
             r#"{"name":"petstore","app":"Petstore","title":"API","allowed":true,"instructions":"Read the pets first.\nThen sell.","tools":[]}"#,
         ));
-        let list = commands(&response, Style::Cli, false);
+        let list = commands(&response, Style::Cli, false, None);
         assert!(list.contains("It has instructions: read them before using it, clak petstore -h"));
         assert!(!list.contains("Read the pets first."));
-        let help = commands(&response, Style::Cli, true);
+        let help = commands(&response, Style::Cli, true, None);
         assert!(help.contains("How it wants to be used:\n  Read the pets first.\n  Then sell.\n"));
-        assert!(commands(&response, Style::Mcp, false).contains("  Read the pets first."));
+        assert!(commands(&response, Style::Mcp, false, None).contains("  Read the pets first."));
         // Without instructions, -h is the list.
         response.remove("instructions");
         assert_eq!(
-            commands(&response, Style::Cli, false),
-            commands(&response, Style::Cli, true)
+            commands(&response, Style::Cli, false, None),
+            commands(&response, Style::Cli, true, None)
         );
     }
 
@@ -584,14 +614,58 @@ mod tests {
             "tools": [{"name": "append_text", "description": "Adds\ntext.", "approved": false,
                        "input_schema": {"type": "object"}}]
         }));
-        let cli = commands(&response, Style::Cli, false);
+        let cli = commands(&response, Style::Cli, false, None);
         assert!(cli.starts_with("Word — a.docx  (clak word)\n\n  append_text* — Adds text.\n      clak word append_text\n"));
         assert!(cli.contains("* asks the user at each call"));
-        let mcp = commands(&response, Style::Mcp, false);
+        let mcp = commands(&response, Style::Mcp, false, None);
         assert!(mcp.contains("      parameters: {\"type\":\"object\"}\n"));
         assert!(mcp.ends_with(
             r#"To run one: run {"program": "word", "command": "<command>", "arguments": {...}}"#
         ));
+    }
+
+    #[test]
+    fn a_long_description_is_whole_when_its_command_is_searched() {
+        let long = format!("Runs a script.\n{}The end.", "It can do a lot. ".repeat(20));
+        let tool = |name: &str| json!({"name": name, "description": long, "approved": true});
+        let list = |tools: Value| {
+            object(
+                json!({"name": "raw", "app": "Raw", "title": "a", "allowed": true, "tools": tools}),
+            )
+        };
+        let two = list(json!([tool("script"), tool("script_check")]));
+        let next = r#"commands {"program": "raw", "search": "<command>"}"#;
+
+        let all = commands(&two, Style::Mcp, false, None);
+        assert!(!all.contains("The end.") && all.contains(next), "{all}");
+        // By name, only that one; the other that mentions it stays short.
+        let named = commands(&two, Style::Mcp, false, Some("Script"));
+        assert_eq!(named.matches("The end.").count(), 1, "{named}");
+        assert!(named.contains("  script — Runs a script.\n      It can do a lot."));
+        assert!(named.contains("  script_check — Runs a script. It can") && named.contains(next));
+        // The only one found, whatever the words.
+        let one = commands(
+            &list(json!([tool("script")])),
+            Style::Mcp,
+            false,
+            Some("lot"),
+        );
+        assert!(one.contains("The end.") && !one.contains(next), "{one}");
+        // The command line has -h for it.
+        assert!(!commands(&two, Style::Cli, false, None).contains(next));
+        assert!(command(&two, "script").unwrap().contains("The end."));
+    }
+
+    #[test]
+    fn the_help_of_a_command_has_its_parameters_whole() {
+        let long = format!("{}The end.", "A line of code.\n".repeat(20));
+        let response = object(json!({"name": "raw", "tools": [{"name": "script",
+            "input_schema": {"properties": {"code": {"type": "string", "description": long}}}}]}));
+        assert!(
+            command(&response, "script")
+                .unwrap()
+                .contains("A line of code. The end.")
+        );
     }
 
     #[test]

@@ -258,7 +258,7 @@ pub fn run<S: AsRef<str>>(
                 .map(|t| Value::Object(t.clone()));
         }
         "tools" => {
-            text = render::commands(&response, Style::Cli, invocation.help);
+            text = render::commands(&response, Style::Cli, invocation.help, None);
             result = Some(Value::Object(response.clone()));
         }
         _ => {

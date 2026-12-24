@@ -78,6 +78,12 @@ So the entries are grouped by `X.Y`:
   while a list scrolls or the pointer moves over it (on the Mac, at its edge), widens
   under the pointer to be dragged, and fades a second later.
 
+### Fixed
+
+- An agent connected over MCP can read all of a command's description: a list shortens them to
+  160 characters, now says so, and gives the whole one when the command is searched by name.
+  `clak <program> <command> -h` no longer shortens the parameters'.
+
 ## [0.4] - 2026-12-05
 
 ### Added
